@@ -1,0 +1,258 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  ADMIN
+  FACULTY
+  STUDENT
+}
+
+enum SessionStatus {
+  ACTIVE
+  CLOSED
+  EXPIRED
+}
+
+enum AttendanceStatus {
+  PRESENT
+  ABSENT
+  LATE
+}
+
+enum MarkedVia {
+  QR
+  MANUAL
+}
+
+enum NotificationType {
+  LOW_ATTENDANCE
+  SESSION
+  SYSTEM
+}
+
+model User {
+  id           String    @id @default(uuid()) @db.Uuid
+  email        String    @unique
+  passwordHash String    @map("password_hash")
+  fullName     String    @map("full_name")
+  role         UserRole
+  isActive     Boolean   @default(true) @map("is_active")
+  lastLoginAt  DateTime? @map("last_login_at")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
+
+  student           Student?
+  faculty           Faculty?
+  auditLogs         AuditLog[]         @relation("AuditActor")
+  notifications     Notification[]
+  markedAttendances AttendanceRecord[] @relation("MarkedByUser")
+
+  @@index([role])
+  @@map("users")
+}
+
+model Department {
+  id          String   @id @default(uuid()) @db.Uuid
+  code        String   @unique
+  name        String   @unique
+  description String?
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  students Student[]
+  faculty  Faculty[]
+  subjects Subject[]
+
+  @@map("departments")
+}
+
+model AcademicYear {
+  id        String   @id @default(uuid()) @db.Uuid
+  name      String   @unique
+  startDate DateTime @map("start_date")
+  endDate   DateTime @map("end_date")
+  isCurrent Boolean  @default(false) @map("is_current")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  subjects Subject[]
+  sessions AttendanceSession[]
+
+  @@map("academic_years")
+}
+
+model Student {
+  id           String   @id @default(uuid()) @db.Uuid
+  userId       String   @unique @map("user_id") @db.Uuid
+  rollNumber   String   @unique @map("roll_number")
+  departmentId String   @map("department_id") @db.Uuid
+  semester     Int
+  batchYear    Int      @map("batch_year")
+  phone        String?
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  user              User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  department        Department         @relation(fields: [departmentId], references: [id], onDelete: Restrict)
+  enrollments       Enrollment[]
+  attendanceRecords AttendanceRecord[]
+
+  @@index([departmentId])
+  @@index([semester])
+  @@map("students")
+}
+
+model Faculty {
+  id           String   @id @default(uuid()) @db.Uuid
+  userId       String   @unique @map("user_id") @db.Uuid
+  employeeId   String   @unique @map("employee_id")
+  departmentId String   @map("department_id") @db.Uuid
+  designation  String
+  phone        String?
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  user       User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  department Department          @relation(fields: [departmentId], references: [id], onDelete: Restrict)
+  subjects   Subject[]
+  sessions   AttendanceSession[]
+
+  @@index([departmentId])
+  @@map("faculty")
+}
+
+model Subject {
+  id             String   @id @default(uuid()) @db.Uuid
+  code           String   @unique
+  name           String
+  credits        Int      @default(3)
+  semester       Int
+  departmentId   String   @map("department_id") @db.Uuid
+  facultyId      String?  @map("faculty_id") @db.Uuid
+  academicYearId String?  @map("academic_year_id") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  department        Department          @relation(fields: [departmentId], references: [id], onDelete: Restrict)
+  faculty           Faculty?            @relation(fields: [facultyId], references: [id], onDelete: SetNull)
+  academicYear      AcademicYear?       @relation(fields: [academicYearId], references: [id], onDelete: SetNull)
+  enrollments       Enrollment[]
+  sessions          AttendanceSession[]
+  attendanceRecords AttendanceRecord[]
+
+  @@index([departmentId])
+  @@index([facultyId])
+  @@index([academicYearId])
+  @@map("subjects")
+}
+
+model Enrollment {
+  id         String   @id @default(uuid()) @db.Uuid
+  studentId  String   @map("student_id") @db.Uuid
+  subjectId  String   @map("subject_id") @db.Uuid
+  enrolledAt DateTime @default(now()) @map("enrolled_at")
+
+  student Student @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  subject Subject @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+
+  @@unique([studentId, subjectId])
+  @@index([subjectId])
+  @@map("enrollments")
+}
+
+model AttendanceSession {
+  id             String        @id @default(uuid()) @db.Uuid
+  subjectId      String        @map("subject_id") @db.Uuid
+  facultyId      String        @map("faculty_id") @db.Uuid
+  academicYearId String?       @map("academic_year_id") @db.Uuid
+  title          String
+  sessionDate    DateTime      @default(now()) @map("session_date")
+  tokenHash      String        @map("token_hash")
+  expiresAt      DateTime      @map("expires_at")
+  status         SessionStatus @default(ACTIVE)
+  createdAt      DateTime      @default(now()) @map("created_at")
+  updatedAt      DateTime      @updatedAt @map("updated_at")
+
+  subject      Subject            @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  faculty      Faculty            @relation(fields: [facultyId], references: [id], onDelete: Restrict)
+  academicYear AcademicYear?      @relation(fields: [academicYearId], references: [id], onDelete: SetNull)
+  records      AttendanceRecord[]
+
+  @@index([subjectId])
+  @@index([facultyId])
+  @@index([status, expiresAt])
+  @@index([sessionDate])
+  @@map("attendance_sessions")
+}
+
+model AttendanceRecord {
+  id             String           @id @default(uuid()) @db.Uuid
+  sessionId      String           @map("session_id") @db.Uuid
+  studentId      String           @map("student_id") @db.Uuid
+  subjectId      String           @map("subject_id") @db.Uuid
+  status         AttendanceStatus @default(PRESENT)
+  markedVia      MarkedVia        @map("marked_via")
+  markedAt       DateTime         @default(now()) @map("marked_at")
+  markedByUserId String?          @map("marked_by_user_id") @db.Uuid
+  remarks        String?
+
+  session      AttendanceSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  student      Student           @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  subject      Subject           @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  markedByUser User?             @relation("MarkedByUser", fields: [markedByUserId], references: [id], onDelete: SetNull)
+
+  @@unique([sessionId, studentId])
+  @@index([studentId, subjectId])
+  @@index([markedAt])
+  @@map("attendance_records")
+}
+
+model AuditLog {
+  id          String   @id @default(uuid()) @db.Uuid
+  actorUserId String?  @map("actor_user_id") @db.Uuid
+  action      String
+  entityType  String   @map("entity_type")
+  entityId    String?  @map("entity_id")
+  details     Json?
+  ipAddress   String?  @map("ip_address")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  actorUser User? @relation("AuditActor", fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@index([actorUserId])
+  @@index([entityType, entityId])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+model Notification {
+  id        String           @id @default(uuid()) @db.Uuid
+  userId    String           @map("user_id") @db.Uuid
+  title     String
+  message   String
+  type      NotificationType @default(SYSTEM)
+  isRead    Boolean          @default(false) @map("is_read")
+  createdAt DateTime         @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isRead])
+  @@index([createdAt])
+  @@map("notifications")
+}
+
+model RevokedToken {
+  id        String   @id @default(uuid()) @db.Uuid
+  jti       String   @unique
+  expiresAt DateTime @map("expires_at")
+  revokedAt DateTime @default(now()) @map("revoked_at")
+
+  @@index([expiresAt])
+  @@map("revoked_tokens")
+}
